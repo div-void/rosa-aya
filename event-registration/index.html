@@ -67,6 +67,7 @@
       <p class="note">تقدر تسد هاد الصفحة وترجع للمجموعة.</p>
     </div>
   </main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
   var TOPIC = "divrosen-reg-cdb7c0a28eabf535282bdbdd1ad62188";
   var ACTIVITIES = {
@@ -113,20 +114,39 @@
     errEl.textContent = "";
     btn.disabled = true;
     btn.textContent = "كنسجّلوك...";
-    fetch("https://ntfy.sh/" + TOPIC, {
-      method: "POST",
-      body: JSON.stringify({ name: name, activity: current, ts: Date.now() })
-    }).then(function (res) {
-      if (!res.ok) throw new Error("http " + res.status);
-      document.getElementById("formView").style.display = "none";
-      document.getElementById("successView").style.display = "block";
-      document.getElementById("successText").textContent =
-        "تسجلتي في «" + ACTIVITIES[current].title + "» باسم " + name + ".";
-    }).catch(function () {
+    var done = false;
+    function fail() {
+      if (done) return;
+      done = true;
       btn.disabled = false;
       btn.textContent = "تسجيل";
       errEl.textContent = "وقع مشكل في الاتصال، عاود المحاولة.";
+    }
+    if (typeof mqtt === "undefined") { fail(); return; }
+    var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    var client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+      connectTimeout: 12000, reconnectPeriod: 0, clean: true
     });
+    var timer = setTimeout(function () { try { client.end(true); } catch (e) {} fail(); }, 18000);
+    client.on("connect", function () {
+      client.publish(
+        TOPIC + "/" + id,
+        JSON.stringify({ id: id, name: name, activity: current, ts: Date.now() }),
+        { qos: 1, retain: true },
+        function (err) {
+          clearTimeout(timer);
+          try { client.end(true); } catch (e) {}
+          if (err) { fail(); return; }
+          if (done) return;
+          done = true;
+          document.getElementById("formView").style.display = "none";
+          document.getElementById("successView").style.display = "block";
+          document.getElementById("successText").textContent =
+            "تسجلتي في «" + ACTIVITIES[current].title + "» باسم " + name + ".";
+        }
+      );
+    });
+    client.on("error", function () { clearTimeout(timer); try { client.end(true); } catch (e) {} fail(); });
   }
   btn.addEventListener("click", submit);
   nameEl.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
